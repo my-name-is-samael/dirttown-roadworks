@@ -1,0 +1,16 @@
+# road_works : les textes en français. Mêmes clés que en.txt ; une clé absente reste en anglais.
+mod.name = Road Works
+grade_reset.label = Remise à zéro du niveau
+grade_reset.desc = Remet le piquet de niveau sélectionné à sa hauteur de base.
+toggle_curves.label = Routes courbes
+toggle_curves.desc = Bascule entre les lignes de niveau courbes et les lignes droites d'origine du jeu.
+category = TRAVAUX ROUTIERS
+curved_roads.label = Routes courbes
+curved_roads.desc = Trace les lignes de niveau en courbes lisses à travers les piquets. Désactivé, le jeu garde ses lignes droites.
+toast.pick_stick = Remise à zéro : sélectionnez d'abord un piquet de niveau
+toast.at_base = Déjà à sa hauteur de base
+toast.stopped = Remise à zéro : interrompue
+toast.done = Piquet remis à sa hauteur de base
+toast.refused = Remise à zéro : le jeu ne l'a pas acceptée
+toast.curves_on = Routes courbes : activées
+toast.curves_off = Routes courbes : désactivées (lignes du jeu)

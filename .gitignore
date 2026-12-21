@@ -1,0 +1,9 @@
+dist/
+build/
+*.obj
+*.dll
+*.lib
+*.exp
+*.pdb
+*.bak
+include/modloader.h

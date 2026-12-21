@@ -1,0 +1,16 @@
+# road_works: the texts (English). One per line: key = text. \n is a new line. Other languages (fr.txt, de.txt...) use the same keys.
+mod.name = Road Works
+grade_reset.label = Grade reset
+grade_reset.desc = Put the selected grade stick back on its base height.
+toggle_curves.label = Curved roads
+toggle_curves.desc = Switch between the curved grade lines and the game's own straight ones.
+category = ROAD WORKS
+curved_roads.label = Curved roads
+curved_roads.desc = Draws the grade lines as smooth curves through the grade sticks. Off keeps the game's own straight lines.
+toast.pick_stick = Grade reset: select a grade stick first
+toast.at_base = Already on its base height
+toast.stopped = Grade reset: stopped
+toast.done = Stick back on its base height
+toast.refused = Grade reset: the game would not take it
+toast.curves_on = Curved roads: on
+toast.curves_off = Curved roads: off (the game's lines)
