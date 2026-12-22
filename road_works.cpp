@@ -1,4 +1,4 @@
-// Road Works 1.1.3: curved road grade. Road-mode grade sticks are a chain (vertex vector + int32 index list at tris+0x48)
+// Road Works 1.1.4: curved road grade. Road-mode grade sticks are a chain (vertex vector + int32 index list at tris+0x48)
 // that the game's evaluator (+0x58B540, 6 call sites) reads as straight segments. Every call is hooked: the mod builds a
 // smooth curve through the sticks (centripetal Catmull-Rom in plan, monotone cubic through the marks in height, both
 // continuous in tangent), samples it every 0.5 m, and adds to the game's own height the difference between the curve and
@@ -356,27 +356,25 @@ static const float kGridP[6] = { 30.0f, 5.0f, 0.03f, 0.3f, 5.0f, 1.0f };
 static float* g_str[8]; static int g_nstr; static float* g_grid[8]; static int g_ngrid;
 static volatile LONG g_scanState;      // 0 not started, 1 running, 2 done
 static int g_scanTries; static DWORD g_scanAt;
+// Looks for the two runs of floats in one readable region. A region freed under our feet just ends its search.
+static void ScanRegion(uintptr_t b, uintptr_t e, float** ts, int* ns, float** tg, int* ng) {
+    __try {
+        for (uintptr_t c = b; c + sizeof kStrP <= e; c += 4) {
+            uint32_t w = *(const uint32_t*)c;
+            if (w == 0x40400000u) { if (*ns < 8 && !memcmp((const void*)c, kStrP, sizeof kStrP)) ts[(*ns)++] = (float*)c; }
+            else if (w == 0x41F00000u) { if (*ng < 8 && c + sizeof kGridP <= e && !memcmp((const void*)c, kGridP, sizeof kGridP)) tg[(*ng)++] = (float*)c; }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 static DWORD WINAPI ScanThread(LPVOID) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     HMODULE self = 0; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&ScanThread, &self);
-    static uint8_t buf[1 << 22];
     MEMORY_BASIC_INFORMATION mbi; uintptr_t a = 0x10000;
     int ns = 0, ng = 0; float* ts[8]; float* tg[8]; LONGLONG t0 = GetTickCount();
     while (a < 0x7FFFFFFE0000ull && VirtualQuery((void*)a, &mbi, sizeof mbi) == sizeof mbi) {
         uintptr_t b = (uintptr_t)mbi.BaseAddress, e = b + mbi.RegionSize;
-        bool rw = mbi.State == MEM_COMMIT && (mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)) && !(mbi.Protect & PAGE_GUARD) && (mbi.Type == MEM_PRIVATE || mbi.Type == MEM_IMAGE);
-        if (rw && !((uintptr_t)self >= b && (uintptr_t)self < e)) {
-            for (uintptr_t c = b; c < e; c += sizeof buf - 64) {
-                size_t n = (size_t)((e - c) < sizeof buf ? (e - c) : sizeof buf); SIZE_T got = 0;
-                if (!ReadProcessMemory(GetCurrentProcess(), (void*)c, buf, n, &got) || got < 24) continue;
-                for (size_t i = 0; i + 24 <= got; i += 4) {
-                    uint32_t w; memcpy(&w, buf + i, 4);
-                    if (w == 0x40400000u && ns < 8 && !memcmp(buf + i, kStrP, sizeof kStrP)) ts[ns++] = (float*)(c + i);
-                    else if (w == 0x41F00000u && ng < 8 && !memcmp(buf + i, kGridP, sizeof kGridP)) tg[ng++] = (float*)(c + i);
-                }
-                if (got < n) break;
-            }
-        }
+        bool rw = mbi.State == MEM_COMMIT && (mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)) && !(mbi.Protect & (PAGE_GUARD | PAGE_WRITECOMBINE | PAGE_NOCACHE)) && (mbi.Type == MEM_PRIVATE || mbi.Type == MEM_IMAGE);
+        if (rw && !((uintptr_t)self >= b && (uintptr_t)self < e)) ScanRegion(b, e, ts, &ns, tg, &ng);
         a = e; if (a <= (uintptr_t)mbi.BaseAddress) break;
     }
     for (int i = 0; i < ns; i++) g_str[i] = ts[i]; for (int i = 0; i < ng; i++) g_grid[i] = tg[i];
@@ -593,7 +591,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) {
     if (ml->version < 3 || !ml->game_id || strcmp(ml->game_id, GAME_ID)) { ml->Log(MOD, "game id '%s' is not %s: off", ml->version >= 3 && ml->game_id ? ml->game_id : "?", GAME_ID); return TRUE; }
     InitializeCriticalSection(&g_cs);
     CreateThread(0, 0, RegThread, 0, 0, 0);
-    ml->Log(MOD, "1.1.3 on game %s, loader %s (API %d)", ml->game_id, ml->loader_version, ml->version);
+    ml->Log(MOD, "1.1.4 on game %s, loader %s (API %d)", ml->game_id, ml->loader_version, ml->version);
     int n = 0;
     for (int i = 0; i < 6; i++) { int ok = ml->HookCall(MOD, kSites[i], RVA_EVAL, kMine[i], (void**)&g_orig[i]) && g_orig[i]; if (!ok) g_orig[i] = 0; n += ok; ml->Log(MOD, "hook %d at +0x%X: %s", i, kSites[i], ok ? "in" : "NOT in"); }
     if (n != 6) { ml->Log(MOD, "only %d of 6 hooks in: curves off", n); g_on = 0; }

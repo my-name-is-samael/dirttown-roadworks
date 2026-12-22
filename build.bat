@@ -14,9 +14,10 @@ if not exist "%OUT%" mkdir "%OUT%"
 if not exist build mkdir build
 set CFG=/Iinclude /Ithird_party\imgui /DIMGUI_USER_CONFIG="\"imconfig_game.h\""
 set IM=third_party\imgui
+rc /nologo /fo build\road_works.res road_works.rc || exit /b 1
 if not exist build\imgui mkdir build\imgui
 if not exist build\imgui\imgui.obj cl /nologo /O2 /MT /EHa /std:c++20 /DNDEBUG /W1 %CFG% /c /Fobuild\imgui\ %IM%\imgui.cpp %IM%\imgui_draw.cpp %IM%\imgui_tables.cpp %IM%\imgui_widgets.cpp || exit /b 1
-cl /nologo /O2 /MT /EHa /std:c++20 /DNDEBUG /W3 /D_CRT_SECURE_NO_WARNINGS %CFG% road_works.cpp build\imgui\imgui.obj build\imgui\imgui_draw.obj build\imgui\imgui_tables.obj build\imgui\imgui_widgets.obj /Fobuild\ /LD /Fe:%OUT%\road_works.dll /link user32.lib || exit /b 1
+cl /nologo /O2 /MT /EHa /std:c++20 /DNDEBUG /W3 /D_CRT_SECURE_NO_WARNINGS %CFG% road_works.cpp build\road_works.res build\imgui\imgui.obj build\imgui\imgui_draw.obj build\imgui\imgui_tables.obj build\imgui\imgui_widgets.obj /Fobuild\ /LD /Fe:%OUT%\road_works.dll /link user32.lib /RELEASE || exit /b 1
 copy /y mod.toml "%OUT%\" >nul
 if exist lang xcopy /y /q /i lang "%OUT%\lang\" >nul
 del /q "%OUT%\*.lib" "%OUT%\*.exp" 2>nul

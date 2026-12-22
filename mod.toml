@@ -1,6 +1,6 @@
 # Road Works: curved road grade lines through the grade sticks, a Grade reset key, and a curves on/off setting.
 name = "Road Works"
-version = "1.1.3"
+version = "1.1.4"
 author = "TontonSamael"
 description = "Curved grade lines (profile and plan) through the grade sticks of a road, a Grade reset key, and a Curved roads on/off setting and key. Needs Mod Controls and Mod Settings."
 loader = "4.1.1"

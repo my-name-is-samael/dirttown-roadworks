@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4
+
+- Fewer antivirus false positives: the DLL now carries version information, and the memory search was simplified.
+
 ## 1.1.3
 - The curves now stop 30 m from you, like the game's own lines, and fade out over the last 5 m
 
