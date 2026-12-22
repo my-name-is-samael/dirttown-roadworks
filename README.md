@@ -15,6 +15,8 @@ Better **grade lines for roads** in Dirt Town, and two keys around them.
 - **Curved roads on / off.** A toggle in the Settings window (category ROAD WORKS) and a key in Controls > MODS (no default key)
   switch between the curves and the game's straight lines.
 
+In a machine, the curve is drawn only when the game's **Grade grid** setting is **on** (not auto or off) **and** the game shows its grid for that machine (some machines have none). The curve shown is the one of the grade group chosen in the machine (**Level**: none, **Nearest**, or a colour), whether or not you were holding the grade stick when you boarded.
+
 Rules for the game's lines: a group with **no stick** shows no line at all (stick mode and pad mode); a group with exactly **one stick** shows the game's line.
 
 ## Requirements

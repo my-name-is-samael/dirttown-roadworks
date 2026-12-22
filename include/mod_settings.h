@@ -11,6 +11,7 @@
 //      MS_RegisterSection("my_mod", "MY SECTION", DrawFn);   // DrawFn(const MSFrame*) runs inside the Settings window, after the others
 #pragma once
 #include <windows.h>
+#include <psapi.h>
 enum { MS_TOGGLE = 0, MS_SLIDER = 1, MS_CHOICE = 2 };
 typedef struct MSEntry {
     const char* mod;          // your mod's folder name
@@ -29,7 +30,21 @@ typedef struct MSEntry {
 typedef struct MSFrame { float *W, *rowH, *scale; void** dl; unsigned char* col; } MSFrame;
 typedef void (*MSDrawFn)(const MSFrame*);
 #ifndef MS_LIBRARY
-static __inline FARPROC MS__Proc(const char* name) { HMODULE m = GetModuleHandleA("mod_settings.dll"); return m ? GetProcAddress(m, name) : 0; }
+// The library is found among the loaded modules: by its file name, else by its exports, because with the loader's hot reload
+// the DLLs are loaded from renamed copies (mod_settings.1.dll).
+static __inline HMODULE MS__Lib(void) {
+    static HMODULE lib; static DWORD tried;
+    HMODULE m = 0, mods[1024]; DWORD need = 0, i, n, now;
+    if (lib && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)lib, &m) && m == lib) return lib;
+    lib = GetModuleHandleA("mod_settings.dll"); if (lib) return lib;
+    now = GetTickCount(); if (tried && now - tried < 500) return 0;      // not installed: do not search at every call
+    tried = now | 1;
+    if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need)) return 0;
+    n = need / sizeof mods[0]; if (n > 1024) n = 1024;
+    for (i = 0; i < n; i++) if (GetProcAddress(mods[i], "MS_Register")) { lib = mods[i]; break; }
+    return lib;
+}
+static __inline FARPROC MS__Proc(const char* name) { HMODULE m = MS__Lib(); return m ? GetProcAddress(m, name) : 0; }
 static __inline int MS_Register(const MSEntry* e) { typedef int (*F)(const MSEntry*); F f = (F)MS__Proc("MS_Register"); return f ? f(e) : 0; }
 static __inline float MS_Get(const char* mod, const char* id, float fallback) { typedef float (*F)(const char*, const char*, float); F f = (F)MS__Proc("MS_Get"); return f ? f(mod, id, fallback) : fallback; }
 static __inline int MS_RegisterSection(const char* mod, const char* heading, MSDrawFn fn) { typedef int (*F)(const char*, const char*, MSDrawFn); F f = (F)MS__Proc("MS_RegisterSection"); return f ? f(mod, heading, fn) : 0; }

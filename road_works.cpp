@@ -1,4 +1,4 @@
-// Road Works 1.0.0: curved road grade. Road-mode grade sticks are a chain (vertex vector + int32 index list at tris+0x48)
+// Road Works 1.1.3: curved road grade. Road-mode grade sticks are a chain (vertex vector + int32 index list at tris+0x48)
 // that the game's evaluator (+0x58B540, 6 call sites) reads as straight segments. Every call is hooked: the mod builds a
 // smooth curve through the sticks (centripetal Catmull-Rom in plan, monotone cubic through the marks in height, both
 // continuous in tangent), samples it every 0.5 m, and adds to the game's own height the difference between the curve and
@@ -40,6 +40,14 @@ typedef struct {
 } Run;
 typedef struct { void* key; uint64_t hash; DWORD used; int nr; Run run[MAXRUN]; } Chain;
 #define NCACHE 6
+#define CURVE_REACH 30.0      // the curves stop this far from the player (metres), about where the game's own lines stop
+#define CURVE_FADE 5.0        // and fade out over the last metres
+// the colour with its opacity lowered near the limit, in 16 steps so that the line can still be drawn in long pieces; 0 = not drawn
+static unsigned int Fade(unsigned int col, double dist) {
+    double a = (CURVE_REACH - dist) / CURVE_FADE; if (a >= 1) return col; if (a <= 0) return 0;
+    unsigned int step = (unsigned int)(a * 16 + 0.5), al = ((col >> 24) * step) / 16;
+    return al ? (col & 0x00FFFFFFu) | (al << 24) : 0;
+}
 static Chain g_cache[NCACHE];
 static CRITICAL_SECTION g_cs;
 
@@ -333,6 +341,12 @@ static int QOf(double grade, float ground) {
 #define RVA_ONFOOT 0xD14640u      // bool OnFoot(site): the local player is on foot
 typedef bool (*OnFootFn)(uintptr_t);
 #define SITE_KEY 0x1B24u          // site+0x1B24: area index (u32), +0x1B28: stick id
+#define RVA_FOLLOW 0x11CA390u      // int Follow(site): the grade group (area 0..7) followed, -1 none
+typedef int (*FollowFn)(uintptr_t);
+#define SITE_GRID 0x16E60u         // u8: the game has a grade grid to draw this frame
+#define RVA_SETTINGS 0xB83820u    // Settings* settings(): the game's settings; int +0x64 = "grade_grid": 0 auto, 1 on, 2 off
+typedef const uint8_t* (*SettingsFn)(void);
+static int GradeGridOn(void) { const uint8_t* s = ((SettingsFn)((uint8_t*)ml->game + RVA_SETTINGS))(); return s && *(const int32_t*)(s + 0x64) == 1; }
 
 // ---- the game's own lines: its [grade] settings are found in memory by their default values (a run of floats):
 //   string lines  string_px 3, string_tie 2, string_half 3, string_run 6, string_buried 0.3  -> string_px = 0 hides them
@@ -408,10 +422,14 @@ static bool OverlayDraw(uintptr_t site) {
     bool onFoot = ((OnFootFn)((uint8_t*)ml->game + RVA_ONFOOT))(site) != 0;
     int tool = *(const int32_t*)(site + 0xA88);
     int keyArea = *(const int32_t*)(site + SITE_KEY);
-    static bool wasHeld; bool held = tool == 1 || (!onFoot && wasHeld);      // a stake kept in hand stays held in a vehicle
-    wasHeld = held;
-    int area = keyArea >= 0 ? keyArea : *(const int32_t*)(site + 0x1A58);
-    const Run* cur = 0; int state = 0;
+    bool held = tool == 1 || !onFoot;      // in a machine (with its grid shown, checked below) the roads are shown, stake taken before boarding or not
+    // In a machine: only with "Grade grid" on, and only if the game really draws its grid for this machine. Its grid builder
+    // (exe+0xF08D80) leaves site+0x16E60 at 1 when it has a grid to draw, and at 0 for the machines that have none.
+    if (!onFoot && !(GradeGridOn() && *(const uint8_t*)(site + SITE_GRID) != 0)) return false;
+    // On foot: the selected stick's group, else the one the next stick goes into. In a machine: the group chosen in its panel, as the game
+    // resolves it for its own grid (-1 for "Level", the nearest one for "Nearest", else the colour picked).
+    int area = !onFoot ? ((FollowFn)((uint8_t*)ml->game + RVA_FOLLOW))(site) : keyArea >= 0 ? keyArea : *(const int32_t*)(site + 0x1A58);
+    static const Run* runs[MAXRUN]; int nruns = 0, state = 0;
     if ((held || keyArea >= 0) && area >= 0 && area < 8) {       // a road group is current: the game's straight lines go, ours replace them (a pad keeps the game's)
         const uint8_t* ar0 = (const uint8_t*)(site + 0x1650 + 0x20 * (uintptr_t)area);
         int nst = *(const int32_t*)(ar0 + 0x10);
@@ -424,12 +442,12 @@ static bool OverlayDraw(uintptr_t site) {
         if (nstk <= 0) state = 3;                                        // nothing placed yet
         else {
             Chain* ch = GetChain((void*)(site + 0x1658 + 0x20 * (uintptr_t)area), (void*)(site + 0x1750 + 0x60 * (uintptr_t)area));
-            if (ch && ch->nr) { cur = &ch->run[0]; state = 1; } else state = 2;
+            if (ch && ch->nr) { for (int i = 0; i < (onFoot ? 1 : ch->nr); i++) runs[nruns++] = &ch->run[i]; state = 1; } else state = 2;
         }
     }
     int sig = state * 1000 + (held ? 100 : 0) + (keyArea >= 0 ? 10 : 0) + (onFoot ? 1 : 0) + tool * 10000;
     if (sig != g_curState) { static int n; if (n++ < 60) ml->Log(MOD, "state: %s; stake in hand %d, on foot %d, tool %d, selected stick %d, area %d, mode byte %d, sticks %d", state == 0 ? "no stake in hand, no stick selected: no line" : state == 1 ? "a road: its line is drawn" : state == 2 ? "not a road (a pad, or one stick): no line" : "no stick placed yet: no line", held, onFoot, tool, keyArea >= 0, area, (area >= 0 && area < 8) ? *(const uint8_t*)(site + 0x1650 + 0x20 * (uintptr_t)area) : -1, (area >= 0 && area < 8) ? *(const int32_t*)(site + 0x1660 + 0x20 * (uintptr_t)area) : -1); g_curState = sig; }
-    if (!cur || !cur->qx) { g_ovLocked = false; LeaveCriticalSection(&g_cs); return false; }
+    if (!nruns) { g_ovLocked = false; LeaveCriticalSection(&g_cs); return false; }
     double fovDeg = fov < 3.2 ? fov * 180.0 / 3.14159265358979 : fov;             // radians or degrees
     ImVec2 ds = ImGui::GetIO().DisplaySize; if (ds.x < 10 || ds.y < 10) { g_ovLocked = false; LeaveCriticalSection(&g_cs); return false; }
     double cp = cos(pitch), f[3] = { sin(yaw) * cp, sin(pitch), -cos(yaw) * cp };
@@ -444,20 +462,24 @@ static bool OverlayDraw(uintptr_t site) {
         double px = d[0] * r_[0] + d[1] * r_[1] + d[2] * r_[2], py = d[0] * u_[0] + d[1] * u_[1] + d[2] * u_[2], pz = d[0] * f_[0] + d[1] * f_[1] + d[2] * f_[2];
         if (pz < 0.3 || pz > 160) return false;
         *out = ImVec2((float)(ds_.x * 0.5 + px / pz * foc_), (float)(ds_.y * 0.5 - py / pz * foc_)); return true; } };
-    const Run* R = cur;
+    for (int ri = 0; ri < nruns; ri++) {
+    const Run* R = runs[ri];
+    if (!R->qx) continue;
+    double me[3]; if (!ml->PlayerPos(site, me)) { me[0] = eye[0]; me[2] = eye[2]; }      // drawn up to CURVE_REACH metres from the player
     // the road line, coloured along its length
     {
-        static ImVec2 pts[4096]; int n = 0, qCur = 99;
+        static ImVec2 pts[4096]; int n = 0; unsigned int cur = 0;
         for (int q = 0; q < R->nq; q++) {
-            ImVec2 sp; bool vis = Pr::P(eye, r, u, f, ds, foc, R->qx[q], R->qh[q] + 0.04, R->qz[q], &sp);
+            ImVec2 sp; double d = hypot(R->qx[q] - me[0], R->qz[q] - me[2]); bool vis = d < CURVE_REACH && Pr::P(eye, r, u, f, ds, foc, R->qx[q], R->qh[q] + 0.04, R->qz[q], &sp);
             int qi = QOf(R->qh[q], gnd(site, R->qx[q], R->qz[q]));
-            if (vis && n < 4095) {
-                if (n > 0 && qi != qCur) { pts[n++] = sp; dl->AddPolyline(pts, n, Shade(qCur), 0, 4.0f * k); pts[0] = sp; n = 1; }
+            unsigned int col = vis ? Fade(Shade(qi), d) : 0;
+            if (col && n < 4095) {
+                if (n > 0 && col != cur) { pts[n++] = sp; dl->AddPolyline(pts, n, cur, 0, 4.0f * k); pts[0] = sp; n = 1; }
                 else pts[n++] = sp;
-                qCur = qi;
-            } else { if (n > 1) dl->AddPolyline(pts, n, Shade(qCur), 0, 4.0f * k); n = 0; qCur = 99; }
+                cur = col;
+            } else { if (n > 1) dl->AddPolyline(pts, n, cur, 0, 4.0f * k); n = 0; }
         }
-        if (n > 1) dl->AddPolyline(pts, n, Shade(qCur), 0, 4.0f * k);
+        if (n > 1) dl->AddPolyline(pts, n, cur, 0, 4.0f * k);
     }
     // perpendicular lines: at each stick and every 2 m, 3 m each side, coloured along their length
     {
@@ -470,15 +492,17 @@ static bool OverlayDraw(uintptr_t site) {
             if (acc >= nextAt) nextAt = acc + span;
             double tx = R->qx[q] - R->qx[q - 1], tz = R->qz[q] - R->qz[q - 1], tl = hypot(tx, tz); if (tl < 1e-6) continue; tx /= tl; tz /= tl;
             double nx = -tz, nz = tx, cx = R->qx[q], cz = R->qz[q], ch = R->qh[q] + 0.04;
-            if (hypot(cx - eye[0], cz - eye[2]) > 40) continue;
+            if (hypot(cx - me[0], cz - me[2]) >= CURVE_REACH) continue;
             ImVec2 pa, pb; int qPrev = 99; ImVec2 prev; bool pv = false;
             for (int j = -6; j <= 6; j++) {
                 double ox = cx + nx * j * 0.5, oz = cz + nz * j * 0.5; ImVec2 sp; bool vis = Pr::P(eye, r, u, f, ds, foc, ox, ch, oz, &sp);
                 int qi = QOf(R->qh[q], gnd(site, (float)ox, (float)oz));
-                if (vis && pv) dl->AddLine(prev, sp, Shade(qi), 2.0f * k);
+                unsigned int col = Fade(Shade(qi), hypot(ox - me[0], oz - me[2]));
+                if (vis && pv && col) dl->AddLine(prev, sp, col, 2.0f * k);
                 prev = sp; pv = vis; (void)qPrev; (void)pa; (void)pb;
             }
         }
+    }
     }
     g_ovLocked = false; LeaveCriticalSection(&g_cs);
     return true;
@@ -537,7 +561,7 @@ static int ResetActive(void*) { return g_canReset != 0; }
 static MCControl g_resetCtl = { MOD, "grade_reset", "grade_reset.label", "grade_reset.desc", "ON FOOT", "Mouse2", ResetPress, ResetActive, 0, 1, "X (tap)" };
 static int g_msOk;   // the toggle is registered with Mod Settings (the Settings window, category ROAD WORKS)
 static void ToggleCurves(void*) { int v = !g_user; g_user = v; if (g_msOk) MS_Set(MOD, "curved_roads", (float)v); else ml->SetSetting(MOD, "curved roads", v ? "1" : "0"); ml->Toast(MS_Tr(MOD, v ? "toast.curves_on" : "toast.curves_off")); }
-static MCControl g_toggleCtl = { MOD, "toggle_curves", "toggle_curves.label", "toggle_curves.desc", "ON FOOT", "none", ToggleCurves, 0, 0, 0, "none" };
+static MCControl g_toggleCtl = { MOD, "toggle_curves", "toggle_curves.label", "toggle_curves.desc", "ON FOOT", "none", ToggleCurves, 0, 0, 1, "none" };
 static MSEntry g_curvesEnt = { MOD, "category", "curved_roads", "curved_roads.label", "curved_roads.desc", MS_TOGGLE, 0, 1, 1, 0, 0, 0, 0 };
 static DWORD WINAPI RegThread(LPVOID) { int a = 0, b = 0, m = 0;
     { char t[16] = {0}; if (ml->Setting(MOD, "curved roads", t, sizeof t) && t[0] == '0') g_curvesEnt.def = 0; }   // keep a choice made before the Settings window had it
@@ -569,7 +593,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) {
     if (ml->version < 3 || !ml->game_id || strcmp(ml->game_id, GAME_ID)) { ml->Log(MOD, "game id '%s' is not %s: off", ml->version >= 3 && ml->game_id ? ml->game_id : "?", GAME_ID); return TRUE; }
     InitializeCriticalSection(&g_cs);
     CreateThread(0, 0, RegThread, 0, 0, 0);
-    ml->Log(MOD, "1.0.0 on game %s, loader %s (API %d)", ml->game_id, ml->loader_version, ml->version);
+    ml->Log(MOD, "1.1.3 on game %s, loader %s (API %d)", ml->game_id, ml->loader_version, ml->version);
     int n = 0;
     for (int i = 0; i < 6; i++) { int ok = ml->HookCall(MOD, kSites[i], RVA_EVAL, kMine[i], (void**)&g_orig[i]) && g_orig[i]; if (!ok) g_orig[i] = 0; n += ok; ml->Log(MOD, "hook %d at +0x%X: %s", i, kSites[i], ok ? "in" : "NOT in"); }
     if (n != 6) { ml->Log(MOD, "only %d of 6 hooks in: curves off", n); g_on = 0; }
